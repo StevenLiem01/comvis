@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+venv/
+.venv/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Expo and generated web output
+.expo/
+dist/
+web-build/
+
+# Android build output and local SDK configuration
+.gradle/
+.cxx/
+local.properties
+**/build/
+
+# Local uploads
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Logs and operating system files
+*.log
+.DS_Store
+Thumbs.db
