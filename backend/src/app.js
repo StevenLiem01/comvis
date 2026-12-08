@@ -16,14 +16,16 @@ app.use(express.json());
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', service: 'BottleVision Backend API' });
+  res.json({ status: 'ok', service: 'Bottlix Backend API' });
 });
 
-app.use('/api/auth', authRoutes);
-app.use('/api/trays', trayRoutes);
-app.use('/api/scans', scanRoutes);
-app.use('/api/reports', reportRoutes);
-app.use('/api/settings', settingsRoutes);
+[
+  ['/api/auth', authRoutes],
+  ['/api/trays', trayRoutes],
+  ['/api/scans', scanRoutes],
+  ['/api/reports', reportRoutes],
+  ['/api/settings', settingsRoutes],
+].forEach(([path, router]) => app.use(path, router));
 
 app.use((err, req, res, next) => {
   console.error('Backend Error:', err);
@@ -32,5 +34,5 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`BottleVision Backend running on http://0.0.0.0:${PORT}`);
+  console.log(`Bottlix Backend running on http://0.0.0.0:${PORT}`);
 });

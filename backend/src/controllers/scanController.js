@@ -3,13 +3,29 @@ const axios = require('axios');
 const FormData = require('form-data');
 const db = require('../config/db');
 
+const parseConfidence = (value, fallback = 0.50) => {
+  const confidence = value === undefined ? fallback : Number(value);
+  return Number.isFinite(confidence) && confidence >= 0.10 && confidence <= 0.95
+    ? confidence
+    : null;
+};
+
+const sendAiError = (res, err) => {
+  const upstream = err.response?.data;
+  const status = err.response?.status >= 400 && err.response.status < 500 ? err.response.status : 502;
+  res.status(status).json({
+    message: 'Gagal menganalisis frame kamera',
+    error: upstream?.detail || upstream?.message || err.message,
+  });
+};
+
 exports.previewFrame = async (req, res) => {
   if (!req.file) {
     return res.status(400).json({ message: 'Frame kamera wajib diunggah' });
   }
 
-  const confThresh = req.body.conf_thresh === undefined ? 0.50 : Number(req.body.conf_thresh);
-  if (!Number.isFinite(confThresh) || confThresh < 0.10 || confThresh > 0.95) {
+  const confThresh = parseConfidence(req.body.conf_thresh);
+  if (confThresh === null) {
     return res.status(400).json({ message: 'conf_thresh harus berada di antara 0.10 dan 0.95' });
   }
 
@@ -29,14 +45,7 @@ exports.previewFrame = async (req, res) => {
 
     res.json(aiRes.data);
   } catch (err) {
-    const upstreamError = err.response && err.response.data;
-    const status = err.response && err.response.status >= 400 && err.response.status < 500
-      ? err.response.status
-      : 502;
-    res.status(status).json({
-      message: 'Gagal menganalisis frame kamera',
-      error: (upstreamError && (upstreamError.detail || upstreamError.message)) || err.message,
-    });
+    sendAiError(res, err);
   }
 };
 
@@ -61,7 +70,7 @@ exports.previewRgbFrame = async (req, res) => {
   if (pixelFormat !== 'rgb-bgra-8-bit') {
     return res.status(415).json({ message: `Format frame tidak didukung: ${pixelFormat || 'unknown'}` });
   }
-  if (!Number.isFinite(confThresh) || confThresh < 0.10 || confThresh > 0.95) {
+  if (parseConfidence(confThresh) === null) {
     return res.status(400).json({ message: 'conf_thresh harus berada di antara 0.10 dan 0.95' });
   }
 
@@ -81,14 +90,7 @@ exports.previewRgbFrame = async (req, res) => {
 
     res.json(aiRes.data);
   } catch (err) {
-    const upstreamError = err.response && err.response.data;
-    const status = err.response && err.response.status >= 400 && err.response.status < 500
-      ? err.response.status
-      : 502;
-    res.status(status).json({
-      message: 'Gagal menganalisis frame kamera',
-      error: (upstreamError && (upstreamError.detail || upstreamError.message)) || err.message,
-    });
+    sendAiError(res, err);
   }
 };
 
@@ -97,9 +99,9 @@ exports.analyzeTray = async (req, res) => {
     return res.status(400).json({ message: 'Gambar tray wajib diunggah' });
   }
 
-  const trayCode = (req.body.tray_code || 'TR-001').toUpperCase();
-  const confThresh = req.body.conf_thresh === undefined ? 0.50 : Number(req.body.conf_thresh);
-  if (!Number.isFinite(confThresh) || confThresh < 0.10 || confThresh > 0.95) {
+  const trayCode = (req.body.tray_code || 'TR-001').trim().toUpperCase();
+  const confThresh = parseConfidence(req.body.conf_thresh);
+  if (confThresh === null) {
     return res.status(400).json({ message: 'conf_thresh harus berada di antara 0.10 dan 0.95' });
   }
 

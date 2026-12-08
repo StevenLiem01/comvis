@@ -21,6 +21,16 @@ const CLASSES = ['bening', 'biru', 'hijau', 'kuning', 'putih'];
 const ROLES = ['Operator', 'Factory Manager', 'Admin'];
 const STATUS_FILTERS = ['Semua', 'Pending Verification', 'Verified', 'Needs Revision'];
 
+type Tab = 'dashboard' | 'scan' | 'history' | 'review' | 'reports' | 'admin';
+type NavTab = Exclude<Tab, 'review'>;
+const NAV_LABELS: Record<NavTab, string> = {
+  dashboard: 'Dashboard',
+  scan: 'Scan',
+  history: 'Riwayat',
+  reports: 'Reports',
+  admin: 'Settings',
+};
+
 type LiveDetection = {
   class_id: number;
   class_name: string;
@@ -28,41 +38,39 @@ type LiveDetection = {
   bbox: [number, number, number, number];
 };
 
-type ImageSize = {
-  width: number;
-  height: number;
+type ImageSize = { width: number; height: number };
+
+const apiJson = async (path: string, token?: string | null, init: RequestInit = {}) => {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init.headers },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.message || 'Permintaan gagal');
+  return data;
 };
 
 const uploadWebCameraFrame = async (uri: string, token: string, confThresh: string) => {
-  const imageUri = uri.startsWith('data:') || uri.startsWith('blob:')
-    ? uri
-    : `data:image/jpeg;base64,${uri}`;
+  const imageUri = uri.startsWith('data:') || uri.startsWith('blob:') ? uri : `data:image/jpeg;base64,${uri}`;
   const imageResponse = await fetch(imageUri);
   if (!imageResponse.ok) throw new Error('Tidak dapat membaca frame kamera.');
 
   const formData = new FormData();
   formData.append('image', await imageResponse.blob(), 'camera-frame.jpg');
   formData.append('conf_thresh', confThresh || '0.50');
-  const response = await fetch(`${API_BASE}/api/scans/preview`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    body: formData,
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.message || 'Gagal menganalisis frame kamera.');
-  return data;
+  return apiJson('/api/scans/preview', token, { method: 'POST', body: formData });
 };
 
 export default function App() {
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView | null>(null);
   const frameInProgressRef = useRef(false);
+
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<any>(null);
   const [email, setEmail] = useState('operator@bottlevision.local');
   const [password, setPassword] = useState('password');
-
-  const [tab, setTab] = useState<'dashboard' | 'scan' | 'history' | 'review' | 'reports' | 'admin'>('dashboard');
+  const [tab, setTab] = useState<Tab>('dashboard');
   const [loading, setLoading] = useState(false);
 
   // State Dashboard, History & Reports
@@ -103,18 +111,13 @@ export default function App() {
 
   const canOperate = user?.role === 'Operator' || user?.role === 'Admin';
   const canReport = user?.role === 'Factory Manager' || user?.role === 'Admin';
-  const authHeaders = () => ({ Authorization: `Bearer ${token}` });
+  const jsonPost = (path: string, body: unknown, method = 'POST') =>
+    apiJson(path, token, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
   const handleLogin = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), password }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Login gagal');
+      const data = await jsonPost('/api/auth/login', { email: email.trim(), password });
       setToken(data.token);
       setUser(data.user);
       setTab('dashboard');
@@ -128,22 +131,20 @@ export default function App() {
   const loadData = async () => {
     if (!token) return;
     try {
-      const [dashRes, histRes, setRes, traysRes] = await Promise.all([
-        fetch(`${API_BASE}/api/reports/dashboard`, { headers: authHeaders() }),
-        fetch(`${API_BASE}/api/scans`, { headers: authHeaders() }),
-        fetch(`${API_BASE}/api/settings`, { headers: authHeaders() }),
-        fetch(`${API_BASE}/api/trays`, { headers: authHeaders() }),
+      const [dashData, histData, setData, traysData, uData] = await Promise.all([
+        apiJson('/api/reports/dashboard', token),
+        apiJson('/api/scans', token),
+        apiJson('/api/settings', token),
+        apiJson('/api/trays', token),
+        user?.role === 'Admin' ? apiJson('/api/auth/users', token) : Promise.resolve([]),
       ]);
-      const dashData = await dashRes.json();
-      const histData = await histRes.json();
-      const setData = await setRes.json();
-      const traysData = await traysRes.json();
 
       setStats(dashData.overview);
       setDailyStats(Array.isArray(dashData.daily) ? dashData.daily : []);
       setRecentScans(Array.isArray(dashData.recent) ? dashData.recent : []);
       setHistory(Array.isArray(histData) ? histData : []);
       setTraysList(Array.isArray(traysData) ? traysData : []);
+      setUsersList(Array.isArray(uData) ? uData : []);
 
       if (setData?.factory) {
         setFactoryName(setData.factory.name || '');
@@ -154,12 +155,6 @@ export default function App() {
         setConfThresh(String(setData.config.default_conf_thresh ?? 0.5));
         setCameraPos(setData.config.camera_position || 'Vertical Overhead (Top-Down)');
       }
-
-      if (user?.role === 'Admin') {
-        const uRes = await fetch(`${API_BASE}/api/auth/users`, { headers: authHeaders() });
-        const uData = await uRes.json();
-        setUsersList(Array.isArray(uData) ? uData : []);
-      }
     } catch (err) {
       console.log('Fetch error:', err);
     }
@@ -169,18 +164,13 @@ export default function App() {
     if (token && user) loadData();
   }, [token, user]);
 
-  // Factory Manager / Reports Export CSV
   const handleExportCsv = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/reports/export/csv`, { headers: authHeaders() });
+      const res = await fetch(`${API_BASE}/api/reports/export/csv`, { headers: { Authorization: `Bearer ${token}` } });
       const csvText = await res.text();
       if (!res.ok) throw new Error('Gagal mengunduh data CSV');
-
-      await Share.share({
-        title: 'Laporan Produksi BottleVision (CSV)',
-        message: csvText,
-      });
+      await Share.share({ title: 'Laporan Produksi Bottlix (CSV)', message: csvText });
     } catch (err: any) {
       Alert.alert('Export Gagal', err.message);
     } finally {
@@ -188,19 +178,12 @@ export default function App() {
     }
   };
 
-  // Admin Handlers
   const handleCreateUser = async () => {
     if (!newUserName || !newUserEmail || !newUserPass) {
       return Alert.alert('Validasi', 'Nama, email, dan password wajib diisi.');
     }
     try {
-      const res = await fetch(`${API_BASE}/api/auth/users`, {
-        method: 'POST',
-        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: newUserName, email: newUserEmail, password: newUserPass, role: newUserRole }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message);
+      const data = await jsonPost('/api/auth/users', { name: newUserName, email: newUserEmail, password: newUserPass, role: newUserRole });
       setNewUserName('');
       setNewUserEmail('');
       Alert.alert('Berhasil', `Akun ${data.name} (${data.role}) ditambahkan.`);
@@ -210,15 +193,15 @@ export default function App() {
     }
   };
 
-  const handleDeleteUser = async (id: number, name: string) => {
+  const handleDeleteUser = (id: number, name: string) => {
     Alert.alert('Hapus Pengguna', `Hapus akun ${name}?`, [
       { text: 'Batal', style: 'cancel' },
       {
         text: 'Hapus',
         style: 'destructive',
         onPress: async () => {
-          const res = await fetch(`${API_BASE}/api/auth/users/${id}`, { method: 'DELETE', headers: authHeaders() });
-          if (res.ok) loadData();
+          await apiJson(`/api/auth/users/${id}`, token, { method: 'DELETE' });
+          loadData();
         },
       },
     ]);
@@ -227,13 +210,7 @@ export default function App() {
   const handleCreateTray = async () => {
     if (!newTrayCode) return Alert.alert('Validasi', 'Kode tray wajib diisi.');
     try {
-      const res = await fetch(`${API_BASE}/api/trays`, {
-        method: 'POST',
-        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tray_code: newTrayCode, description: newTrayDesc }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message);
+      const data = await jsonPost('/api/trays', { tray_code: newTrayCode, description: newTrayDesc });
       setNewTrayCode('');
       setNewTrayDesc('');
       Alert.alert('Berhasil', `Tray ${data.tray_code} terdaftar.`);
@@ -248,28 +225,29 @@ export default function App() {
     if (!Number.isFinite(confidence) || confidence < 0.10 || confidence > 0.95) {
       return Alert.alert('Validasi', 'Confidence threshold harus berada di antara 0.10 dan 0.95.');
     }
-
     try {
-      const res = await fetch(`${API_BASE}/api/settings`, {
-        method: 'PUT',
-        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          factory_name: factoryName,
-          factory_location: factoryLoc,
-          active_model: activeModel,
-          default_conf_thresh: confidence,
-          camera_position: cameraPos,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message);
+      await jsonPost('/api/settings', {
+        factory_name: factoryName,
+        factory_location: factoryLoc,
+        active_model: activeModel,
+        default_conf_thresh: confidence,
+        camera_position: cameraPos,
+      }, 'PUT');
       Alert.alert('Tersimpan', 'Konfigurasi pabrik & AI diperbarui.');
     } catch (err: any) {
       Alert.alert('Gagal', err.message);
     }
   };
 
-  // Operator Handlers
+  const applyInferenceResult = (result: any) => {
+    setLiveDetections(Array.isArray(result.detections) ? result.detections : []);
+    if (result.image_size?.width > 0 && result.image_size?.height > 0) {
+      setLiveImageSize(result.image_size);
+    }
+    setHasInferenceResult(true);
+    setLiveError(null);
+  };
+
   const requestCameraAccess = async () => {
     setLiveError(null);
     try {
@@ -282,13 +260,11 @@ export default function App() {
 
   const analyzeNativeFrame = async (frame: LiveCameraFrame) => {
     if (!token || tab !== 'scan' || frameInProgressRef.current) return;
-
     frameInProgressRef.current = true;
     try {
-      const response = await fetch(`${API_BASE}/api/scans/preview/frame`, {
+      const result = await apiJson('/api/scans/preview/frame', token, {
         method: 'POST',
         headers: {
-          ...authHeaders(),
           'Content-Type': 'application/octet-stream',
           'X-Frame-Width': String(frame.width),
           'X-Frame-Height': String(frame.height),
@@ -298,15 +274,7 @@ export default function App() {
         },
         body: frame.data,
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.message || 'Gagal menganalisis frame kamera.');
-
-      setLiveDetections(Array.isArray(result.detections) ? result.detections : []);
-      if (result.image_size?.width > 0 && result.image_size?.height > 0) {
-        setLiveImageSize(result.image_size);
-      }
-      setHasInferenceResult(true);
-      setLiveError(null);
+      applyInferenceResult(result);
     } catch (err: any) {
       setLiveError(err.message || 'Gagal menganalisis frame kamera.');
     } finally {
@@ -334,23 +302,13 @@ export default function App() {
     };
     const captureAndAnalyze = async () => {
       if (!active) return;
-      if (frameInProgressRef.current || !cameraRef.current) {
-        scheduleNextFrame(250);
-        return;
-      }
+      if (frameInProgressRef.current || !cameraRef.current) return scheduleNextFrame(250);
 
       frameInProgressRef.current = true;
       try {
         const frame = await cameraRef.current.takePictureAsync({ quality: 0.35, shutterSound: false });
         const result = await uploadWebCameraFrame(frame.uri, token, confThresh);
-        if (active) {
-          setLiveDetections(Array.isArray(result.detections) ? result.detections : []);
-          if (result.image_size?.width > 0 && result.image_size?.height > 0) {
-            setLiveImageSize(result.image_size);
-          }
-          setHasInferenceResult(true);
-          setLiveError(null);
-        }
+        if (active) applyInferenceResult(result);
       } catch (err: any) {
         if (active) setLiveError(err.message || 'Gagal menganalisis frame kamera.');
       } finally {
@@ -366,16 +324,15 @@ export default function App() {
     };
   }, [tab, cameraPermission?.granted, cameraReady, token, confThresh]);
 
-  const primaryDetection = liveDetections.reduce<LiveDetection | null>((best, detection) => (
-    !best || detection.confidence > best.confidence ? detection : best
-  ), null);
+  const primaryDetection = liveDetections.reduce<LiveDetection | null>(
+    (best, d) => (!best || d.confidence > best.confidence ? d : best),
+    null
+  );
 
   const openScanDetail = async (scanId: number) => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/scans/${scanId}`, { headers: authHeaders() });
-      const data = await res.json();
-      setActiveScan(data);
+      setActiveScan(await apiJson(`/api/scans/${scanId}`, token));
       setVerifyNotes('');
       setAddMode(false);
       setTab('review');
@@ -394,15 +351,7 @@ export default function App() {
   ) => {
     if (!activeScan) return;
     try {
-      const res = await fetch(`${API_BASE}/api/scans/${activeScan.scan.id}/correct`, {
-        method: 'POST',
-        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action_type, detection_id, new_class_name, bbox }),
-      });
-      if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.message || 'Gagal menyimpan koreksi');
-      }
+      await jsonPost(`/api/scans/${activeScan.scan.id}/correct`, { action_type, detection_id, new_class_name, bbox });
       await openScanDetail(activeScan.scan.id);
       loadData();
     } catch (err: any) {
@@ -413,36 +362,24 @@ export default function App() {
   const handleTapImageToAdd = (evt: any) => {
     if (!addMode || !canOperate || !activeScan) return;
     const { locationX, locationY } = evt.nativeEvent;
-    const scaleX = activeScan.scan.image_width / imgLayout.width;
-    const scaleY = activeScan.scan.image_height / imgLayout.height;
+    const { image_width: imgW, image_height: imgH } = activeScan.scan;
+    const centerX = locationX * (imgW / imgLayout.width);
+    const centerY = locationY * (imgH / imgLayout.height);
+    const halfW = imgW * 0.06;
+    const halfH = imgH * 0.08;
 
-    const centerX = locationX * scaleX;
-    const centerY = locationY * scaleY;
-    const halfW = activeScan.scan.image_width * 0.06;
-    const halfH = activeScan.scan.image_height * 0.08;
-
-    const bbox = [
+    handleCorrection('ADD', undefined, addClass, [
       Math.max(0, Math.round(centerX - halfW)),
       Math.max(0, Math.round(centerY - halfH)),
-      Math.min(activeScan.scan.image_width, Math.round(centerX + halfW)),
-      Math.min(activeScan.scan.image_height, Math.round(centerY + halfH)),
-    ];
-
-    handleCorrection('ADD', undefined, addClass, bbox);
+      Math.min(imgW, Math.round(centerX + halfW)),
+      Math.min(imgH, Math.round(centerY + halfH)),
+    ]);
   };
 
   const handleVerify = async (status: 'Verified' | 'Needs Revision') => {
     if (!activeScan) return;
     try {
-      const res = await fetch(`${API_BASE}/api/scans/${activeScan.scan.id}/verify`, {
-        method: 'POST',
-        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status, notes: verifyNotes.trim() }),
-      });
-      if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.message || 'Gagal verifikasi');
-      }
+      await jsonPost(`/api/scans/${activeScan.scan.id}/verify`, { status, notes: verifyNotes.trim() });
       Alert.alert('Tersimpan', `Status tray diubah menjadi ${status}`);
       await openScanDetail(activeScan.scan.id);
       loadData();
@@ -455,7 +392,7 @@ export default function App() {
     return (
       <SafeAreaView style={styles.authContainer}>
         <StatusBar barStyle="dark-content" />
-        <Text style={styles.brand}>BottleVision</Text>
+        <Text style={styles.brand}>Bottlix</Text>
         <Text style={styles.subtitle}>Automated PET Bottle Tray Inspection</Text>
 
         <View style={styles.card}>
@@ -468,14 +405,14 @@ export default function App() {
             {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>Masuk</Text>}
           </TouchableOpacity>
           <Text style={styles.hint}>
-            Manager: manager@bottlevision.local • Operator: operator@bottlevision.local • Admin: admin@bottlevision.local
+            Manager: manager@bottlix.local • Operator: operator@bottlix.local • Admin: admin@bottlix.local
           </Text>
         </View>
       </SafeAreaView>
     );
   }
 
-  const navTabs: Array<'dashboard' | 'scan' | 'history' | 'reports' | 'admin'> =
+  const navTabs: NavTab[] =
     user?.role === 'Admin'
       ? ['dashboard', 'scan', 'history', 'reports', 'admin']
       : user?.role === 'Operator'
@@ -494,7 +431,7 @@ export default function App() {
       <StatusBar barStyle="dark-content" />
       <View style={styles.header}>
         <View>
-          <Text style={styles.headerTitle}>BottleVision</Text>
+          <Text style={styles.headerTitle}>Bottlix</Text>
           <Text style={styles.headerSub}>{user?.name} • {user?.role}</Text>
         </View>
         <TouchableOpacity onPress={() => { setToken(null); setUser(null); }}>
@@ -562,15 +499,9 @@ export default function App() {
               )}
             </View>
 
-            {canOperate ? (
-              <TouchableOpacity style={styles.primaryBtn} onPress={() => setTab('scan')}>
-                <Text style={styles.primaryBtnText}>+ Mulai Scan Tray Baru</Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity style={styles.primaryBtn} onPress={() => setTab('reports')}>
-                <Text style={styles.primaryBtnText}>Buka Laporan Produksi</Text>
-              </TouchableOpacity>
-            )}
+            <TouchableOpacity style={styles.primaryBtn} onPress={() => setTab(canOperate ? 'scan' : 'reports')}>
+              <Text style={styles.primaryBtnText}>{canOperate ? '+ Mulai Scan Tray Baru' : 'Buka Laporan Produksi'}</Text>
+            </TouchableOpacity>
           </View>
         )}
 
@@ -594,65 +525,40 @@ export default function App() {
               ) : (
                 <View
                   style={styles.cameraPreview}
-                  onLayout={(event) => {
-                    const { width, height } = event.nativeEvent.layout;
-                    setCameraLayout({ width, height });
-                  }}
+                  onLayout={(e) => setCameraLayout({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
                 >
                   {Platform.OS === 'web' ? (
                     <CameraView
                       ref={cameraRef}
                       style={styles.cameraView}
                       facing="back"
-                      onCameraReady={() => {
-                        setCameraReady(true);
-                        setLiveError(null);
-                      }}
-                      onMountError={(event) => {
-                        setCameraReady(false);
-                        setLiveError(event.message);
-                      }}
+                      onCameraReady={() => { setCameraReady(true); setLiveError(null); }}
+                      onMountError={(e) => { setCameraReady(false); setLiveError(e.message); }}
                     />
                   ) : (
                     <LiveCamera
                       active={tab === 'scan' && canOperate}
                       onCameraFrame={analyzeNativeFrame}
-                      onReady={() => {
-                        setCameraReady(true);
-                        setLiveError(null);
-                      }}
-                      onError={(message) => setLiveError(message)}
+                      onReady={() => { setCameraReady(true); setLiveError(null); }}
+                      onError={setLiveError}
                     />
                   )}
                   {liveImageSize && cameraLayout.width > 0 && cameraLayout.height > 0 && (
-                    <Svg
-                      style={StyleSheet.absoluteFill}
-                      width={cameraLayout.width}
-                      height={cameraLayout.height}
-                      pointerEvents="none"
-                    >
-                      {liveDetections.map((detection, index) => {
-                        const scale = Math.max(
-                          cameraLayout.width / liveImageSize.width,
-                          cameraLayout.height / liveImageSize.height
-                        );
+                    <Svg style={StyleSheet.absoluteFill} width={cameraLayout.width} height={cameraLayout.height} pointerEvents="none">
+                      {liveDetections.map((d, index) => {
+                        const scale = Math.max(cameraLayout.width / liveImageSize.width, cameraLayout.height / liveImageSize.height);
                         const offsetX = (cameraLayout.width - liveImageSize.width * scale) / 2;
                         const offsetY = (cameraLayout.height - liveImageSize.height * scale) / 2;
-                        const [x1, y1, x2, y2] = detection.bbox;
+                        const [x1, y1, x2, y2] = d.bbox;
                         const x = x1 * scale + offsetX;
                         const y = y1 * scale + offsetY;
-                        const width = (x2 - x1) * scale;
-                        const height = (y2 - y1) * scale;
-                        const color = CLASS_COLORS[detection.class_name] || '#22C55E';
-                        const label = `${detection.class_name} ${(detection.confidence * 100).toFixed(0)}%`;
-                        const labelWidth = Math.max(76, label.length * 7);
+                        const color = CLASS_COLORS[d.class_name] || '#22C55E';
+                        const label = `${d.class_name} ${(d.confidence * 100).toFixed(0)}%`;
                         return (
-                          <React.Fragment key={`${detection.class_id}-${index}`}>
-                            <Rect x={x} y={y} width={width} height={height} stroke={color} strokeWidth={3} fill="transparent" />
-                            <Rect x={x} y={Math.max(0, y - 22)} width={labelWidth} height={22} fill={color} rx={4} />
-                            <SvgText x={x + 5} y={Math.max(15, y - 7)} fill="#FFFFFF" fontSize="12" fontWeight="bold">
-                              {label}
-                            </SvgText>
+                          <React.Fragment key={`${d.class_id}-${index}`}>
+                            <Rect x={x} y={y} width={(x2 - x1) * scale} height={(y2 - y1) * scale} stroke={color} strokeWidth={3} fill="transparent" />
+                            <Rect x={x} y={Math.max(0, y - 22)} width={Math.max(76, label.length * 7)} height={22} fill={color} rx={4} />
+                            <SvgText x={x + 5} y={Math.max(15, y - 7)} fill="#FFFFFF" fontSize="12" fontWeight="bold">{label}</SvgText>
                           </React.Fragment>
                         );
                       })}
@@ -672,17 +578,10 @@ export default function App() {
                   <>
                     <Text style={styles.liveResultTitle}>Warna terdeteksi</Text>
                     <View style={styles.liveResultValue}>
-                      <View
-                        style={[
-                          styles.liveColorDot,
-                          { backgroundColor: CLASS_COLORS[primaryDetection.class_name] || '#64748B' },
-                        ]}
-                      />
+                      <View style={[styles.liveColorDot, { backgroundColor: CLASS_COLORS[primaryDetection.class_name] || '#64748B' }]} />
                       <Text style={styles.liveColorName}>{primaryDetection.class_name.toUpperCase()}</Text>
                     </View>
-                    <Text style={styles.liveConfidence}>
-                      Keyakinan model: {(primaryDetection.confidence * 100).toFixed(1)}%
-                    </Text>
+                    <Text style={styles.liveConfidence}>Keyakinan model: {(primaryDetection.confidence * 100).toFixed(1)}%</Text>
                   </>
                 ) : (
                   <Text style={styles.cameraMessage}>
@@ -705,12 +604,7 @@ export default function App() {
         {tab === 'history' && (
           <View>
             <Text style={styles.sectionTitle}>Riwayat Scan Tray</Text>
-            <TextInput
-              style={styles.input}
-              value={searchTray}
-              onChangeText={setSearchTray}
-              placeholder="Cari kode tray (misal: TR-001)..."
-            />
+            <TextInput style={styles.input} value={searchTray} onChangeText={setSearchTray} placeholder="Cari kode tray (misal: TR-001)..." />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
               <View style={styles.chipRow}>
                 {STATUS_FILTERS.map((st) => (
@@ -719,9 +613,7 @@ export default function App() {
                     style={[styles.chip, statusFilter === st && { backgroundColor: '#0F172A', borderColor: '#0F172A' }]}
                     onPress={() => setStatusFilter(st)}
                   >
-                    <Text style={{ color: statusFilter === st ? '#fff' : '#0F172A', fontWeight: '700', fontSize: 12 }}>
-                      {st}
-                    </Text>
+                    <Text style={{ color: statusFilter === st ? '#fff' : '#0F172A', fontWeight: '700', fontSize: 12 }}>{st}</Text>
                   </TouchableOpacity>
                 ))}
               </View>
@@ -731,9 +623,7 @@ export default function App() {
               <TouchableOpacity key={item.id} style={styles.card} onPress={() => openScanDetail(item.id)}>
                 <View style={styles.historyHeader}>
                   <Text style={styles.trayTitle}>{item.tray_code}</Text>
-                  <Text style={[styles.badge, item.status === 'Verified' ? styles.badgeOk : styles.badgeWarn]}>
-                    {item.status}
-                  </Text>
+                  <Text style={[styles.badge, item.status === 'Verified' ? styles.badgeOk : styles.badgeWarn]}>{item.status}</Text>
                 </View>
                 <Text style={styles.metaText}>
                   Total: {item.total_bottles} botol • Operator: {item.operator_name || '-'} • {new Date(item.scanned_at).toLocaleString()}
@@ -746,7 +636,6 @@ export default function App() {
         {tab === 'reports' && canReport && (
           <View>
             <Text style={styles.sectionTitle}>Reports & Export Data</Text>
-
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Rekapitulasi Keseluruhan</Text>
               <Text style={styles.metaText}>
@@ -787,10 +676,7 @@ export default function App() {
               <View style={styles.card}>
                 <View style={styles.historyHeader}>
                   <Text style={styles.cardTitle}>Tambah Botol Terlewat (Manual)</Text>
-                  <TouchableOpacity
-                    style={[styles.miniBtn, addMode && { backgroundColor: '#0F172A' }]}
-                    onPress={() => setAddMode(!addMode)}
-                  >
+                  <TouchableOpacity style={[styles.miniBtn, addMode && { backgroundColor: '#0F172A' }]} onPress={() => setAddMode(!addMode)}>
                     <Text style={[styles.miniBtnText, addMode && { color: '#fff' }]}>
                       {addMode ? 'Mode Tap Aktif' : '+ Aktifkan Mode Tap'}
                     </Text>
@@ -806,9 +692,7 @@ export default function App() {
                           style={[styles.chip, addClass === c && { backgroundColor: CLASS_COLORS[c], borderColor: CLASS_COLORS[c] }]}
                           onPress={() => setAddClass(c)}
                         >
-                          <Text style={{ color: addClass === c ? '#fff' : CLASS_COLORS[c], fontWeight: '700', fontSize: 12 }}>
-                            {c}
-                          </Text>
+                          <Text style={{ color: addClass === c ? '#fff' : CLASS_COLORS[c], fontWeight: '700', fontSize: 12 }}>{c}</Text>
                         </TouchableOpacity>
                       ))}
                     </View>
@@ -822,8 +706,7 @@ export default function App() {
               onPress={handleTapImageToAdd}
               onLayout={(e) => {
                 const w = e.nativeEvent.layout.width;
-                const ratio = activeScan.scan.image_height / activeScan.scan.image_width;
-                setImgLayout({ width: w, height: w * ratio });
+                setImgLayout({ width: w, height: w * (activeScan.scan.image_height / activeScan.scan.image_width) });
               }}
             >
               <Image
@@ -836,12 +719,10 @@ export default function App() {
                   const scaleY = imgLayout.height / activeScan.scan.image_height;
                   const x = d.bbox_x1 * scaleX;
                   const y = d.bbox_y1 * scaleY;
-                  const w = (d.bbox_x2 - d.bbox_x1) * scaleX;
-                  const h = (d.bbox_y2 - d.bbox_y1) * scaleY;
                   const color = CLASS_COLORS[d.class_name] || '#111827';
                   return (
                     <React.Fragment key={d.id}>
-                      <Rect x={x} y={y} width={w} height={h} stroke={color} strokeWidth={2} fill="transparent" />
+                      <Rect x={x} y={y} width={(d.bbox_x2 - d.bbox_x1) * scaleX} height={(d.bbox_y2 - d.bbox_y1) * scaleY} stroke={color} strokeWidth={2} fill="transparent" />
                       <SvgText x={x + 2} y={Math.max(y - 4, 12)} fill={color} fontSize="11" fontWeight="bold">
                         {`${d.class_name} ${(Number(d.confidence) * 100).toFixed(0)}%`}
                       </SvgText>
@@ -890,12 +771,7 @@ export default function App() {
                 <View style={styles.card}>
                   <Text style={styles.cardTitle}>Verifikasi Operator</Text>
                   <Text style={styles.label}>Catatan Verifikasi (Opsional)</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={verifyNotes}
-                    onChangeText={setVerifyNotes}
-                    placeholder="Contoh: Semua botol sudah sesuai hitungan fisik"
-                  />
+                  <TextInput style={styles.input} value={verifyNotes} onChangeText={setVerifyNotes} placeholder="Contoh: Semua botol sudah sesuai hitungan fisik" />
                   <View style={styles.row}>
                     <TouchableOpacity style={[styles.primaryBtn, { flex: 1, marginRight: 6, backgroundColor: '#16A34A' }]} onPress={() => handleVerify('Verified')}>
                       <Text style={styles.primaryBtnText}>Verifikasi Sah</Text>
@@ -964,7 +840,7 @@ export default function App() {
               <Text style={styles.label}>Nama Lengkap</Text>
               <TextInput style={styles.input} value={newUserName} onChangeText={setNewUserName} placeholder="Budi Santoso" />
               <Text style={styles.label}>Email</Text>
-              <TextInput style={styles.input} value={newUserEmail} onChangeText={setNewUserEmail} autoCapitalize="none" placeholder="budi@bottlevision.local" />
+              <TextInput style={styles.input} value={newUserEmail} onChangeText={setNewUserEmail} autoCapitalize="none" placeholder="budi@bottlix.local" />
               <Text style={styles.label}>Password Awal</Text>
               <TextInput style={styles.input} value={newUserPass} onChangeText={setNewUserPass} secureTextEntry />
               <Text style={styles.label}>Pilih Role</Text>
@@ -1009,9 +885,7 @@ export default function App() {
       <View style={[styles.navBar, { paddingBottom: Platform.OS === 'android' ? 44 : 12 }]}>
         {navTabs.map((t) => (
           <TouchableOpacity key={t} style={styles.navItem} onPress={() => setTab(t)}>
-            <Text style={[styles.navText, tab === t && styles.navTextActive]}>
-              {t === 'dashboard' ? 'Dashboard' : t === 'scan' ? 'Scan' : t === 'history' ? 'Riwayat' : t === 'reports' ? 'Reports' : 'Settings'}
-            </Text>
+            <Text style={[styles.navText, tab === t && styles.navTextActive]}>{NAV_LABELS[t]}</Text>
           </TouchableOpacity>
         ))}
       </View>
@@ -1050,7 +924,6 @@ const styles = StyleSheet.create({
   colorCount: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
   barTrack: { height: 6, backgroundColor: '#F1F5F9', borderRadius: 3, overflow: 'hidden', marginTop: 4 },
   barFill: { height: '100%', borderRadius: 3 },
-  previewImg: { width: '100%', height: 220, borderRadius: 8, marginBottom: 12, backgroundColor: '#F1F5F9' },
   cameraPreview: { width: '100%', height: 340, borderRadius: 10, overflow: 'hidden', backgroundColor: '#0F172A', position: 'relative' },
   cameraView: { flex: 1 },
   cameraPermissionBox: { minHeight: 180, justifyContent: 'center', alignItems: 'center', padding: 20, borderRadius: 10, backgroundColor: '#F1F5F9' },

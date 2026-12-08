@@ -14,8 +14,7 @@ CREATE TABLE IF NOT EXISTS factories (
 
 ALTER TABLE factories
     ADD COLUMN IF NOT EXISTS default_conf_thresh NUMERIC(3, 2) NOT NULL DEFAULT 0.50
-        CHECK (default_conf_thresh BETWEEN 0.10 AND 0.95);
-ALTER TABLE factories
+        CHECK (default_conf_thresh BETWEEN 0.10 AND 0.95),
     ADD COLUMN IF NOT EXISTS camera_position VARCHAR(100) NOT NULL DEFAULT 'Vertical Overhead (Top-Down)';
 
 CREATE TABLE IF NOT EXISTS users (
@@ -24,9 +23,13 @@ CREATE TABLE IF NOT EXISTS users (
     name VARCHAR(100) NOT NULL,
     email VARCHAR(120) UNIQUE NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
-    role VARCHAR(30) NOT NULL CHECK (role IN ('Admin', 'Operator', 'Factory Manager')),
+    role VARCHAR(30) NOT NULL CHECK (role = 'Operator'),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+UPDATE users SET role = 'Operator' WHERE role IS DISTINCT FROM 'Operator';
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role = 'Operator');
 
 CREATE TABLE IF NOT EXISTS trays (
     id SERIAL PRIMARY KEY,

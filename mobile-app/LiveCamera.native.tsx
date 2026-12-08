@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Camera, useCameraDevice, useCameraPermission, useFrameOutput } from 'react-native-vision-camera';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useSharedValue } from 'react-native-reanimated';
@@ -21,7 +21,6 @@ export default function LiveCamera({ active, onCameraFrame, onReady, onError }: 
     targetResolution: { width: 640, height: 480 },
     pixelFormat: 'rgb',
     enablePhysicalBufferRotation: true,
-    // enablePreviewSizedOutputBuffers: true,
     dropFramesWhileBusy: true,
     onFrame(frame) {
       'worklet';
@@ -33,28 +32,23 @@ export default function LiveCamera({ active, onCameraFrame, onReady, onError }: 
 
       lastFrameAt.value = now;
       try {
-        if (
-          !frame.hasPixelBuffer
-          || (frame.pixelFormat !== 'rgb-rgba-8-bit' && frame.pixelFormat !== 'rgb-bgra-8-bit')
-        ) {
+        if (!frame.hasPixelBuffer || (frame.pixelFormat !== 'rgb-rgba-8-bit' && frame.pixelFormat !== 'rgb-bgra-8-bit')) {
           scheduleOnRN(onError, `Format frame kamera tidak didukung: ${frame.pixelFormat}`);
           return;
         }
 
-        const source = new Uint8Array(frame.getPixelBuffer());
-        const copiedBuffer = new Uint8Array(source.length);
-        copiedBuffer.set(source);
+        const copiedBuffer = new Uint8Array(frame.getPixelBuffer()).slice();
         if (frame.pixelFormat === 'rgb-rgba-8-bit') {
           for (let row = 0; row < frame.height; row += 1) {
-            const rowOffset = row * frame.bytesPerRow;
-            for (let column = 0; column < frame.width; column += 1) {
-              const pixelOffset = rowOffset + column * 4;
-              const red = copiedBuffer[pixelOffset];
-              copiedBuffer[pixelOffset] = copiedBuffer[pixelOffset + 2];
-              copiedBuffer[pixelOffset + 2] = red;
+            const rowEnd = row * frame.bytesPerRow + frame.width * 4;
+            for (let i = row * frame.bytesPerRow; i < rowEnd; i += 4) {
+              const red = copiedBuffer[i];
+              copiedBuffer[i] = copiedBuffer[i + 2];
+              copiedBuffer[i + 2] = red;
             }
           }
         }
+
         scheduleOnRN(onCameraFrame, {
           data: copiedBuffer.buffer,
           width: frame.width,
@@ -70,21 +64,19 @@ export default function LiveCamera({ active, onCameraFrame, onReady, onError }: 
     },
   });
 
-  if (!hasPermission) {
+  if (!hasPermission || !device) {
     return (
       <View style={styles.permissionBox}>
-        <Text style={styles.message}>Izinkan akses kamera untuk mendeteksi botol secara langsung.</Text>
-        <TouchableOpacity style={styles.button} onPress={() => void requestPermission()}>
-          <Text style={styles.buttonText}>Aktifkan Kamera</Text>
-        </TouchableOpacity>
-      </View>
-    );
-  }
-
-  if (!device) {
-    return (
-      <View style={styles.permissionBox}>
-        <Text style={styles.message}>Kamera belakang tidak tersedia pada perangkat ini.</Text>
+        <Text style={styles.message}>
+          {!hasPermission
+            ? 'Izinkan akses kamera untuk mendeteksi botol secara langsung.'
+            : 'Kamera belakang tidak tersedia pada perangkat ini.'}
+        </Text>
+        {!hasPermission && (
+          <TouchableOpacity style={styles.button} onPress={() => void requestPermission()}>
+            <Text style={styles.buttonText}>Aktifkan Kamera</Text>
+          </TouchableOpacity>
+        )}
       </View>
     );
   }

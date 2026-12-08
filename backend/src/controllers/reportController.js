@@ -86,7 +86,7 @@ exports.exportCsv = async (req, res) => {
 
     const csv = [headers, ...rows].join('\n');
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', 'attachment; filename="bottlevision_report.csv"');
+    res.setHeader('Content-Disposition', 'attachment; filename="bottlix_report.csv"');
     res.send(csv);
   } catch (err) {
     res.status(500).json({ message: 'Gagal mengekspor CSV', error: err.message });

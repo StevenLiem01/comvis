@@ -12,13 +12,11 @@ function authenticateToken(req, res, next) {
   });
 }
 
-function authorizeRoles(...allowedRoles) {
-  return (req, res, next) => {
-    if (!req.user || !allowedRoles.includes(req.user.role)) {
-      return res.status(403).json({ message: 'Akses ditolak untuk role ini' });
-    }
-    next();
-  };
+function authorizeOperator(req, res, next) {
+  if (!req.user || req.user.role !== 'Operator') {
+    return res.status(403).json({ message: 'Akses hanya untuk operator' });
+  }
+  next();
 }
 
-module.exports = { authenticateToken, authorizeRoles };
+module.exports = { authenticateToken, authorizeOperator };

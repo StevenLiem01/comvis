@@ -10,7 +10,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Izinkan BottleVision mengakses kamera untuk mendeteksi warna botol secara langsung.",
+          "cameraPermission": "Izinkan Bottlix mengakses kamera untuk mendeteksi warna botol secara langsung.",
           "recordAudioAndroid": false
         }
       ],
@@ -26,7 +26,7 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSCameraUsageDescription": "BottleVision membutuhkan akses kamera untuk mendeteksi warna botol secara langsung."
+        "NSCameraUsageDescription": "Bottlix membutuhkan akses kamera untuk mendeteksi warna botol secara langsung."
       }
     },
     "android": {
