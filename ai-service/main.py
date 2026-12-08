@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from PIL import Image
+from PIL import Image, ImageOps
 from ultralytics import YOLO
 
 app = FastAPI(title="BottleVision AI Inference Service")
@@ -32,6 +32,7 @@ if not MODEL_PATH.is_file():
     raise FileNotFoundError(f"Model weights not found at {MODEL_PATH}")
 
 model = YOLO(str(MODEL_PATH))
+print(MODEL_PATH, model.ckpt.get('train_args', {}).get('name'), model.ckpt.get('train_args', {}).get('imgsz'))
 
 @app.get("/health")
 def health_check():
@@ -40,7 +41,7 @@ def health_check():
 
 def infer_image(image, tray_id, conf_thresh):
     width, height = image.size
-    results = model.predict(image, imgsz=640, conf=conf_thresh, verbose=False)[0]
+    results = model.predict(image, imgsz=960, conf=conf_thresh, iou=0.5, agnostic_nms=True, verbose=False)[0]
 
     detections = []
     summary = {name: 0 for name in CLASS_NAMES}
@@ -82,7 +83,7 @@ async def predict(
 
     contents = await file.read()
     try:
-        image = Image.open(io.BytesIO(contents)).convert("RGB")
+        image = ImageOps.exif_transpose(Image.open(io.BytesIO(contents))).convert("RGB")
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Invalid image file: {exc}")
 

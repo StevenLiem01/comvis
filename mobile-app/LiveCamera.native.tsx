@@ -21,7 +21,7 @@ export default function LiveCamera({ active, onCameraFrame, onReady, onError }: 
     targetResolution: { width: 640, height: 480 },
     pixelFormat: 'rgb',
     enablePhysicalBufferRotation: true,
-    enablePreviewSizedOutputBuffers: true,
+    // enablePreviewSizedOutputBuffers: true,
     dropFramesWhileBusy: true,
     onFrame(frame) {
       'worklet';

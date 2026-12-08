@@ -8,7 +8,7 @@ import Svg, { Rect, Text as SvgText } from 'react-native-svg';
 import LiveCamera from './LiveCamera';
 import type { LiveCameraFrame } from './liveCameraTypes';
 
-const API_BASE = process.env.EXPO_PUBLIC_API_URL || 'http://192.168.1.103:5000';
+const API_BASE = process.env.EXPO_PUBLIC_API_URL || 'http://192.168.1.5:5000';
 
 const CLASS_COLORS: Record<string, string> = {
   bening: '#64748B',
